@@ -13,7 +13,6 @@ docker/postgres/
 banking_dbt/.dbt/
 banking_dbt/analyses/
 banking_dbt/logs/
-banking_dbt/macros/
 banking_dbt/seeds/
 banking_dbt/target/
 banking_dbt/tests/
@@ -26,3 +25,5 @@ __pycache__/
 .DS_Store
 docker-compose.override.yml
 logs/
+
+.venv/
