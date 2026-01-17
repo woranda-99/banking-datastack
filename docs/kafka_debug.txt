@@ -1,0 +1,255 @@
+🧭 Mental model (important)
+
+You have 4 moving parts:
+
+Debezium / Producer
+        ↓
+Kafka broker
+        ↓
+Your Python consumer (Docker container)
+        ↓
+MinIO (Docker container)
+
+
+We will debug one hop at a time, never guessing.
+
+STEP 1 — Verify Kafka actually has customer data
+🔹 On the Kafka broker container
+docker ps
+docker exec -it kafka bash
+
+
+List topics:
+
+kafka-topics.sh --bootstrap-server localhost:9092 --list
+
+
+You must see:
+
+banking_server.public.customers
+
+
+Consume messages directly:
+
+kafka-console-consumer.sh \
+ --bootstrap-server localhost:9092 \
+ --topic banking_server.public.customers \
+ --from-beginning
+
+
+✅ You should see JSON events
+❌ If empty → problem is Debezium / Postgres
+
+🔥 This step is mandatory. If Kafka has no data, nothing else matters.
+
+STEP 2 — Verify offsets are not blocking your consumer
+🔹 Check consumer group
+kafka-consumer-groups.sh \
+ --bootstrap-server localhost:9092 \
+ --describe \
+ --group YOUR_GROUP
+
+
+If you see:
+
+CURRENT-OFFSET == LOG-END-OFFSET
+
+
+➡️ No more messages to read
+
+✅ Fix immediately
+kafka-consumer-groups.sh \
+ --bootstrap-server localhost:9092 \
+ --group YOUR_GROUP \
+ --reset-offsets \
+ --to-earliest \
+ --execute \
+ --topic banking_server.public.customers
+
+
+OR change group ID in .env:
+
+KAFKA_GROUP=minio-debug-1
+
+STEP 3 — Run consumer in DEBUG MODE (critical)
+Modify consumer temporarily
+
+Add this at the top:
+
+print("KAFKA_BOOTSTRAP =", os.getenv("KAFKA_BOOTSTRAP"))
+print("MINIO_ENDPOINT =", os.getenv("MINIO_ENDPOINT"))
+print("MINIO_BUCKET =", os.getenv("MINIO_BUCKET"))
+
+
+Add verbose Kafka logging:
+
+from kafka import KafkaConsumer
+consumer = KafkaConsumer(
+    ...
+    consumer_timeout_ms=10000
+)
+
+
+Add this inside loop:
+
+print("RAW MESSAGE:", message.value)
+
+Run container interactively
+docker exec -it your_container_name bash
+python consumer.py
+
+
+✅ If you see messages printed → Kafka OK
+❌ If nothing prints → env vars or networking broken
+
+STEP 4 — Verify Docker networking (MOST COMMON ISSUE)
+🔹 Inside consumer container
+docker exec -it your_consumer_container bash
+
+
+Test Kafka connectivity:
+
+nc -zv kafka 9092
+
+
+Test MinIO:
+
+nc -zv minio 9000
+
+
+❌ If this fails → your docker-compose service names are wrong
+
+✅ Correct .env (IMPORTANT)
+
+Inside Docker, never use localhost:
+
+KAFKA_BOOTSTRAP=kafka:9092
+MINIO_ENDPOINT=http://minio:9000
+
+STEP 5 — Verify MinIO bucket manually
+🔹 Open MinIO UI
+http://localhost:9001
+
+
+Login → check:
+
+Bucket exists
+
+No .parquet files at all
+
+🔹 Inside consumer container
+python
+
+import boto3
+import os
+
+s3 = boto3.client(
+    "s3",
+    endpoint_url=os.getenv("MINIO_ENDPOINT"),
+    aws_access_key_id=os.getenv("MINIO_ACCESS_KEY"),
+    aws_secret_access_key=os.getenv("MINIO_SECRET_KEY"),
+    region_name="us-east-1"
+)
+
+print(s3.list_buckets())
+
+
+❌ Exception = credentials or network broken
+❌ Empty = bucket never created
+
+STEP 6 — Validate Parquet writing (VERY COMMON FAIL)
+
+Inside container:
+
+pip list | grep parquet
+
+
+If missing:
+
+pip install pyarrow fastparquet
+
+
+Test:
+
+import pandas as pd
+df = pd.DataFrame([{"id": 1, "name": "test"}])
+df.to_parquet("/tmp/test.parquet", engine="pyarrow")
+print("OK")
+
+
+❌ If this fails → file never created → upload never happens
+
+STEP 7 — Force MinIO write (no Kafka)
+🔹 Add temporary test code
+write_to_minio("customers", [{"id": 1, "name": "Alice"}])
+
+
+Run consumer.
+
+✅ File appears → MinIO works
+❌ No file → S3 config wrong
+
+STEP 8 — Lower batch size & force flush
+
+For debugging:
+
+batch_size = 1
+
+
+And add shutdown flush:
+
+import atexit
+atexit.register(lambda: [
+    write_to_minio(t.split('.')[-1], r)
+    for t, r in buffer.items()
+])
+
+STEP 9 — Docker logs (underrated)
+docker logs your_consumer_container --tail 200 -f
+
+
+Look for:
+
+Connection refused
+
+No such file or directory
+
+AccessDenied
+
+EndpointConnectionError
+
+STEP 10 — Golden reference docker-compose snippet
+services:
+  kafka:
+    image: bitnami/kafka
+    container_name: kafka
+    ports:
+      - "9092:9092"
+
+  minio:
+    image: minio/minio
+    container_name: minio
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+
+  consumer:
+    build: .
+    depends_on:
+      - kafka
+      - minio
+    env_file:
+      - .env
+
+🧠 Golden Rule
+
+Never debug all layers at once
+Test Kafka → Consumer → MinIO independently
+
+If you want, next I can:
+✅ give you a single docker-compose that just works
+✅ provide a healthcheck script
+✅ convert this to exactly-once ingestion
+✅ add structured logging (JSON logs)
+
+Just say which one 👌

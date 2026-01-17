@@ -1,0 +1,26 @@
+version: 2
+
+models:
+  - name: stg_customers
+    description: "Cleaned customer data with deduplication logic."
+    columns:
+      - name: customer_id
+        data_tests:
+          - unique
+          - not_null
+
+  - name: stg_accounts
+    description: "Cleaned account balances and types."
+    columns:
+      - name: account_id
+        data_tests:
+          - unique
+          - not_null
+
+  - name: stg_transactions
+    description: "Flattened transaction records from JSON."
+    columns:
+      - name: transaction_id
+        data_tests:
+          - unique
+          - not_null
