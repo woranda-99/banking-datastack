@@ -1,0 +1,28 @@
+name: CI_Validation
+on: [pull_request]
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Step 1: Validate Airflow DAGs
+      - name: Check Airflow DAGs for errors
+        run: |
+          pip install apache-airflow
+          python -m compileall ./dags  # Checks for Python syntax errors
+
+      # Step 2: Install dbt & Packages
+      - name: Install dbt
+        run: |
+          pip install dbt-snowflake
+          dbt deps # Installs dbt_utils as we discussed earlier
+
+      # Step 3: dbt Build (Slim CI)
+      - name: Run dbt Slim CI
+        env:
+          DBT_SNOWFLAKE_PASSWORD: ${{ secrets.DBT_PASSWORD }}
+        run: |
+          # Only runs models that were changed to save Snowflake credits
+          dbt build --select state:modified+ --target dev

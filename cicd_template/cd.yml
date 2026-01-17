@@ -1,0 +1,32 @@
+name: CD_Deployment
+on:
+  push:
+    branches: [main]
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Step 1: Update Kafka Debezium Connectors
+      - name: Update Kafka Connectors
+        run: |
+          # Sends the updated JSON config to your Kafka Connect cluster
+          curl -X PUT -H "Content-Type: application/json" \
+               --data @kafka/connect_config.json \
+               http://kafka-connect-host:8083/connectors/snowflake-sink/config
+
+      # Step 2: Deploy to Production Snowflake
+      - name: dbt Production Run
+        env:
+          DBT_SNOWFLAKE_PASSWORD: ${{ secrets.PROD_DBT_PASSWORD }}
+        run: |
+          dbt deps
+          dbt run --target prod
+          dbt docs generate # Updates your data documentation catalog
+
+      # Step 3: Deploy DAGs to Airflow (S3 Example)
+      - name: Sync DAGs to Airflow
+        run: |
+          aws s3 sync ./dags s3://your-airflow-bucket/dags/
